@@ -19,11 +19,7 @@ import androidx.compose.ui.unit.dp
 import com.droiddeck.launcher.HomeRomLibrary
 
 @Composable
-internal fun EmulatorManagerDialog(
-    onDismiss: () -> Unit,
-    pendingRom: HomeRomLibrary.Rom? = null,
-    onInstallDone: () -> Unit = {},
-) {
+internal fun EmulatorManagerDialog(onDismiss: () -> Unit, pendingRom: HomeRomLibrary.Rom? = null, onInstallDone: () -> Unit = {}) {
     val context = LocalContext.current
     val prompt = pendingRom?.let { rom -> HomeRomLibrary.emulators.firstOrNull { it.platform == rom.platform } }
     AlertDialog(
@@ -44,13 +40,15 @@ internal fun EmulatorManagerDialog(
                 LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(HomeRomLibrary.emulators, key = { it.platform }) { emulator ->
                         val installed = emulator.installedPackage(context) != null
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column(Modifier.weight(1f)) {
-                                Text(emulator.name, style = MaterialTheme.typography.titleMedium)
-                                Text(emulator.platform.uppercase(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            TextButton(enabled = !installed, onClick = { runCatching { context.startActivity(HomeRomLibrary.installIntent(emulator)) } }) {
-                                Text(if (installed) "Installed" else "Install")
+                        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(emulator.name, style = MaterialTheme.typography.titleMedium)
+                                    Text(emulator.platform.uppercase(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                TextButton(enabled = !installed, onClick = {
+                                    runCatching { context.startActivity(HomeRomLibrary.installIntent(emulator)) }
+                                }) { Text(if (installed) "Installed" else "Install") }
                             }
                         }
                     }

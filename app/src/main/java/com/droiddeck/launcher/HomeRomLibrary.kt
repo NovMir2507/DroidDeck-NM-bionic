@@ -13,7 +13,7 @@ import java.util.Locale
 object HomeRomLibrary {
     private const val MAX_RESULTS = 4000
     private val extensions = setOf("chd", "iso", "cue", "cso", "nsp", "xci")
-    private val platforms = linkedMapOf("ps1" to "PS1", "ps2" to "PS2", "psp" to "PSP", "switch" to "Switch")
+    private val folders = linkedMapOf("ps1" to "PS1", "ps2" to "PS2", "psp" to "PSP", "switch" to "Switch")
 
     data class Rom(val file: File, val title: String, val platform: String) {
         val key: String get() = "rom:${file.absolutePath}"
@@ -33,52 +33,55 @@ object HomeRomLibrary {
     )
 
     fun scan(root: File = File("/storage/emulated/0/Roms")): List<Rom> {
-        if (!root.isDirectory || !root.canRead()) return emptyList()
-        val found = ArrayList<Rom>()
-        for (platform in platforms.keys) {
-            val start = File(root, platform)
-            if (!start.isDirectory || !start.canRead()) continue
+        if (!root.isDirectory) return emptyList()
+        val result = ArrayList<Rom>()
+        for ((folder, label) in folders) {
+            val dir = File(root, folder)
+            if (!dir.isDirectory) continue
             val pending = ArrayDeque<Pair<File, Int>>()
-            pending.add(start to 0)
-            while (pending.isNotEmpty() && found.size < MAX_RESULTS) {
-                val (dir, depth) = pending.removeFirst()
-                val children = runCatching { dir.listFiles().orEmpty().sortedBy { it.name.lowercase(Locale.ROOT) } }.getOrDefault(emptyList())
+            pending.add(dir to 0)
+            while (pending.isNotEmpty() && result.size < MAX_RESULTS) {
+                val (current, depth) = pending.removeFirst()
+                val children = runCatching { current.listFiles().orEmpty().sortedBy { it.name.lowercase(Locale.ROOT) } }.getOrDefault(emptyList())
                 for (file in children) {
-                    if (found.size >= MAX_RESULTS) break
+                    if (result.size >= MAX_RESULTS) break
                     if (file.isDirectory && depth < 5) pending.add(file to depth + 1)
-                    else if (file.isFile && file.canRead() && file.extension.lowercase(Locale.ROOT) in extensions) {
-                        found += Rom(file, file.nameWithoutExtension.replace('_', ' ').trim().ifBlank { file.name }, platform)
+                    else if (file.isFile && file.extension.lowercase(Locale.ROOT) in extensions) {
+                        val title = file.nameWithoutExtension.replace('_', ' ').trim().ifBlank { file.name }
+                        result += Rom(file, title, folder)
                     }
                 }
             }
         }
-        return found.distinctBy { runCatching { it.file.canonicalPath }.getOrDefault(it.file.absolutePath) }
+        return result.distinctBy { runCatching { it.file.canonicalPath }.getOrDefault(it.file.absolutePath) }
             .sortedWith(compareBy<Rom> { platforms.keys.indexOf(it.platform) }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title })
     }
 
+    fun hasStorageAccess(context: Context): Boolean = !AllFilesAccess.missing() || File("/storage/emulated/0/Roms").canRead()
+
     fun requestStorageAccess(context: Context) {
         if (AllFilesAccess.missing()) AllFilesAccess.open(context)
-        else runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }
+        else runCatching { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
     fun launch(context: Context, rom: Rom): LaunchResult {
         val emulator = emulators.firstOrNull { it.platform == rom.platform } ?: return LaunchResult.Unsupported
-        val packageName = emulator.installedPackage(context) ?: return LaunchResult.Missing(emulator)
-        return runCatching {
+        val pkg = emulator.installedPackage(context) ?: return LaunchResult.Missing(emulator)
+        return try {
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.logs", rom.file)
-            context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/octet-stream")
-                .setPackage(packageName)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/octet-stream").setPackage(pkg)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
             LaunchResult.Started
-        }.getOrElse { LaunchResult.Failed(emulator) }
+        } catch (_: Exception) {
+            LaunchResult.Failed(emulator)
+        }
     }
 
-    fun installIntent(emulator: Emulator): Intent = if (emulator.storeId != null) {
-        Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${Uri.encode(emulator.storeId)}"))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun installIntent(context: Context, emulator: Emulator): Intent = if (emulator.storeId != null) {
+        Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${Uri.encode(emulator.storeId)}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     } else {
-        Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/search?q=${Uri.encode(emulator.name + " Android")}&c=apps"))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/search?q=${Uri.encode("${emulator.name} Android emulator")}&c=apps")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     sealed interface LaunchResult {
